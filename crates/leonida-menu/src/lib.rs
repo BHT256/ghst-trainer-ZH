@@ -29,6 +29,8 @@ pub mod config;
 pub mod font;
 #[cfg(windows)]
 pub mod gdi;
+#[cfg(windows)]
+pub mod hid;
 pub mod hotkeys;
 pub mod input;
 pub mod knobs;
