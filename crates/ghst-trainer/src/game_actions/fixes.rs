@@ -68,7 +68,7 @@ impl Game {
 
     /// # Safety
     /// On the title's thread, from the deferred call.
-    unsafe fn health(&self, me: [u64; 2]) -> Option<(i32, i32)> {
+    pub(super) unsafe fn health(&self, me: [u64; 2]) -> Option<(i32, i32)> {
         // SAFETY: forwarded; the entity's two slots, and GET_ENTITY_MAX_HEALTH's flag.
         unsafe {
             let hp = out_i(&self.call(N::GET_ENTITY_HEALTH, &[me[0], me[1]]).ok()?);
@@ -273,7 +273,7 @@ impl Game {
                     CAP.store(cap, Ordering::Relaxed);
                     log(&format!(
                         "update {frame}: never wanted {}: the most stars set to {cap}",
-                        if on { "开" } else { "关" }
+                        if on { "on" } else { "off" }
                     ));
                 }
                 Err(why) => log(&format!("update {frame}: never wanted: {why}")),

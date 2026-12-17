@@ -31,13 +31,13 @@ pub fn load(dir: &Path) -> (Option<Vec<String>>, Vec<String>) {
     match std::fs::read_to_string(&file) {
         Ok(text) => {
             let (names, mut notes) = parse(&text);
-            notes.insert(0, format!("{FILE_NAME}: {} model names", names.len()));
+            notes.insert(0, format!("{FILE_NAME}：共 {} 个模型名", names.len()));
             ((!names.is_empty()).then_some(names), notes)
         }
         Err(_) => (
             None,
             vec![format!(
-                "{FILE_NAME} not found beside the DLL: the default models are listed"
+                "{FILE_NAME} 不在 DLL 旁边：改用默认载具清单"
             )],
         ),
     }

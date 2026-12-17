@@ -27,7 +27,7 @@
 //!
 //! Modified 2026-11-30 for GHST Trainer: VIper's rows ([`viper`]) and weather types; under the loader lock only the
 //! hooked call is found and redirected, the rest is looked for on a thread of ours ([`scan`]); the nine vehicle
-//! cheats' rows gave way to the model list and F5.
+//! cheats' rows gave way to the model list.
 //!
 //! Modified 2026-11-30 for leonida-trainer: on by default; the ped-position write experiment
 //! (`LEONIDA_GAME_ACTIONS_WARP`, `nudge`), `lift` and `native` were removed; spawning by model name was added
@@ -55,12 +55,20 @@ use crate::log::line as log;
 use crate::mem;
 use crate::place;
 
-mod character;
+mod character_swap;
+mod custom;
 mod fixes;
+mod ghost;
+mod god;
 mod ground;
+mod gunmod;
+mod heat;
+mod kit;
 mod more;
 mod nat;
+mod population;
 mod risky;
+mod tpveh;
 mod viper;
 mod viper_port;
 pub use viper::configure;
@@ -112,8 +120,9 @@ pub enum Request {
     Info,
     /// One of VIper's rows ([`viper`]), on or off for a toggle.
     Viper(viper::Feat, bool),
-    /// `None` is "Yourself".
-    Character(Option<u64>),
+    /// A Character row ([`character_swap::Swap`]): the other lead, the nearest person, a ped of a model, or
+    /// back to yourself.
+    Character(character_swap::Swap),
     /// A formerly dimmed VIper row ([`viper_port`]).
     Port(viper_port::Extra, Value),
     /// A v0.4.0 row done with natives ([`more`]).
@@ -124,8 +133,14 @@ pub enum Request {
     SpawnHeld(u64),
     /// Player > Money: so much story money ([`risky`]); off unless the ini allows it.
     Money(u32),
-    /// Player > Money > Set cash: the cash item's amount written ([`risky`]); off unless the ini allows it.
-    SetCash(u32),
+    /// Player > Clear wanted level and heat: worldsmith by worldsmithh's heat clear ([`heat`]).
+    HeatClear,
+    /// Player > Money > Wallet & bank status: the cash, stash, bank and total balances read ([`risky`]).
+    MoneyStatus,
+    /// A v0.5.4 row ([kit]): BuckMe, a car part, unlocks, my cars, fuel or undo teleport.
+    Kit(kit::K),
+    /// Teleport > Teleport vehicle to waypoint: the driven land vehicle to the road node nearest the waypoint ([`tpveh`]).
+    TeleportVehicle,
 }
 
 /// The title's functions, each at the address its pattern gave.
@@ -217,6 +232,13 @@ fn class_of_key(key: u64) -> Class {
         .chain(classes::AIRCRAFT.iter())
         .find(|m| model_key(m) == key)
         .map_or(Class::Land, |m| classes::class_of(m))
+}
+
+/// Whether the model of `key` is a trailer or a train car, which Spawn inside never puts you in.
+fn stays_in_front(key: u64) -> bool {
+    classes::GAME_CLASS.iter().any(|(m, c)| {
+        matches!(c, classes::Game::Trailer | classes::Game::Train) && model_key(m) == key
+    }) || classes::TRAINS.iter().any(|m| model_key(m) == key)
 }
 
 /// A model's key in the title: the low 64 bits of MurmurHash3_x64_128 (seed 0) of its ASCII-lower-cased name. The
@@ -758,6 +780,8 @@ impl Game {
                 Ok("weather runs again".into())
             }
             Request::Spawn(key) if self.natives.find(nat::N::REQUEST_MODEL.hash).is_some() => {
+                // SAFETY: forwarded from this function's contract.
+                unsafe { self.ghost_stop("you are spawning a vehicle") };
                 // v0.3.1 spawned at once and a model not yet in memory gave nothing. The model is asked for first
                 // (REQUEST_MODEL with the 64-bit key, as MandyMenu does: `src/spawn.rs:536-552`, GPL-3.0) and held
                 // for SPAWN_HOLD before the spawn; HAS_MODEL_LOADED is not polled (MandyMenu: it faults off a script).
@@ -770,6 +794,8 @@ impl Game {
                 ))
             }
             Request::Spawn(key) | Request::SpawnHeld(key) => {
+                // SAFETY: forwarded from this function's contract.
+                unsafe { self.ghost_stop("you are spawning a vehicle") };
                 let ped = self.ped().ok_or("没有玩家")?;
                 let spawn = self.spawn_function()?;
                 let call: unsafe extern "win64" fn(u64) =
@@ -823,15 +849,26 @@ impl Game {
                 GOD.store(on, Ordering::Relaxed);
                 GOD_AT.store(frame, Ordering::Relaxed);
                 // SAFETY: forwarded from this function's contract; PLAYER_PED_ID takes no arguments.
-                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }?;
-                if me[0] == 0 {
-                    return Err("没有玩家引用".into());
-                }
+                let me = unsafe { self.native(PLAYER_PED_ID, &[]) }.unwrap_or([0; 4]);
                 // SAFETY: as above; SET_ENTITY_INVINCIBLE with the reference's two slots and on or off.
-                unsafe { self.native(SET_ENTITY_INVINCIBLE, &[me[0], me[1], u64::from(on)]) }?;
+                let native = if me[0] == 0 && me[1] == 0 {
+                    Err("没有玩家引用".to_owned())
+                } else {
+                    unsafe { self.native(SET_ENTITY_INVINCIBLE, &[me[0], me[1], u64::from(on)]) }
+                        .map(|_| "SET_ENTITY_INVINCIBLE".to_owned())
+                };
+                // The fallback (worldsmith by worldsmithh's `set_god`): the damage multipliers, always set too,
+                // since the native alone was reported broken.
+                let fallback = self.god_damage_fallback(on);
+                let text =
+                    |r: Result<String, String>| r.unwrap_or_else(|why| format!("not done: {why}"));
+                if let (Err(a), Err(b)) = (&native, &fallback) {
+                    return Err(format!("god mode: {a} and {b}"));
+                }
+                let how = format!("{}; {}", text(native), text(fallback));
                 Ok(format!(
-                    "无敌：{}（玩家引用 {:#x} {:#x}）",
-                    if on { "开" } else { "关" },
+                    "god mode {} ({how}; the player's reference {:#x} {:#x})",
+                    if on { "on" } else { "off" },
                     me[0],
                     me[1]
                 ))
@@ -867,12 +904,18 @@ impl Game {
             Request::Info => Ok(unsafe { self.info(frame) }),
             // SAFETY: forwarded from this function's contract.
             Request::Viper(feat, on) => unsafe { self.viper(feat, on) },
-            Request::Character(hash) => unsafe { self.start_character(hash, frame) },
+            Request::Character(what) => unsafe { self.swap(what, frame) },
             Request::Port(extra, value) => unsafe { self.do_extra(extra, value, frame) },
             Request::More(m, value) => unsafe { self.more(m, value) },
+            Request::Kit(k) => unsafe { self.kit(k, frame) },
             Request::Heal => unsafe { self.heal(frame) },
             Request::Money(amount) => unsafe { self.start_money(amount, frame) },
-            Request::SetCash(amount) => unsafe { self.set_cash(amount, frame) },
+            // SAFETY: forwarded from this function's contract.
+            Request::HeatClear => unsafe { self.clear_wanted_and_heat() },
+            // SAFETY: forwarded from this function's contract.
+            Request::MoneyStatus => unsafe { self.money_status() },
+            // SAFETY: forwarded from this function's contract.
+            Request::TeleportVehicle => unsafe { self.teleport_vehicle_to_waypoint() },
         }
     }
 
@@ -916,7 +959,7 @@ impl Game {
     /// The title's vehicle spawn: the function its vehicle cheats call with their model's key, read from their
     /// code through the cheat table ([`spawn_call_target`]). Every handler of that form must call the same function,
     /// inside the image, and there must be two or more of them, or the table is not what it was taken for.
-    fn spawn_function(&self) -> Result<usize, String> {
+    pub(super) fn spawn_function(&self) -> Result<usize, String> {
         let table = self
             .at(Site::CheatTable)
             .ok_or("找不到游戏的作弊表")?;
@@ -1028,6 +1071,10 @@ impl Game {
             .drain(..)
             .collect();
         for request in asked {
+            if kit::is_teleport(&request) {
+                // SAFETY: forwarded from this function's contract.
+                unsafe { self.note_back() };
+            }
             // SAFETY: forwarded from this function's contract.
             match unsafe { self.perform(&request, frame) } {
                 Ok(line) => {
@@ -1038,6 +1085,7 @@ impl Game {
                 }
                 Err(why) => {
                     log(&format!("update {frame}: {request:?} not done: {why}"));
+                    leonida_menu::sixm::note_request_failed(&format!("{request:?}"), &why);
                     if matches!(
                         request,
                         Request::Spawn(_)
@@ -1047,7 +1095,9 @@ impl Game {
                             | Request::Heal
                             | Request::Wanted(_)
                             | Request::Money(_)
-                            | Request::SetCash(_)
+                            | Request::MoneyStatus
+                            | Request::TeleportVehicle
+                            | Request::Kit(_)
                     ) || viper::is_waypoint(&request)
                     {
                         knobs::notify(why, true);
@@ -1076,14 +1126,19 @@ impl Game {
                 Ok(line) => log(&format!("update {frame}: {line}")),
                 Err(why) => {
                     log(&format!("update {frame}: held spawn not done: {why}"));
+                    leonida_menu::sixm::note_request_failed("held spawn", &why);
                     knobs::notify(why, true);
                 }
             }
         }
         // SAFETY: forwarded from this function's contract.
         unsafe { self.keep_more(frame) };
+        if kit::busy(frame) {
+            // SAFETY: forwarded from this function's contract.
+            unsafe { self.keep_kit(frame) };
+        }
         // SAFETY: forwarded from this function's contract.
-        if risky::busy() && !unsafe { self.keep_set_cash(frame) } {
+        if risky::busy() {
             // SAFETY: forwarded from this function's contract.
             unsafe { self.keep_money(frame) };
         }
@@ -1109,8 +1164,8 @@ impl Game {
         if viper_port::keep_due(frame) || viper_port::busy() {
             unsafe { self.keep_port(frame) };
         }
-        if character::busy() {
-            let _ = unsafe { self.keep_character(frame) };
+        if character_swap::busy() {
+            let _ = unsafe { self.keep_swap(frame) };
         }
         if ground::busy() {
             // SAFETY: forwarded from this function's contract.
@@ -1118,6 +1173,10 @@ impl Game {
                 self.keep_landing(frame);
                 self.keep_spawn(frame);
             }
+        }
+        if ghost::busy() {
+            // SAFETY: forwarded from this function's contract.
+            unsafe { self.keep_ghost(frame) };
         }
         if CLOCK_SYNC.load(Ordering::Relaxed) && self.sites.has(CLOCK_SITES) {
             let (hour, minute, second) = local_time();
@@ -1152,12 +1211,14 @@ fn work_waits(frame: u64) -> bool {
         || (GOD.load(Ordering::Relaxed) && frame >= GOD_AT.load(Ordering::Relaxed) + GOD_EVERY)
         || (WORLD_ON.load(Ordering::Relaxed) && frame >= WORLD_AT.load(Ordering::Relaxed) + WORLD_EVERY)
         || more::every_frame()
+        || kit::busy(frame)
         || risky::busy()
         || SPAWN_HELD.lock().is_ok_and(|h| h.is_some())
         || viper::keep_due(frame)
         || viper_port::keep_due(frame)
         || viper_port::busy()
-        || ground::busy() || character::busy()
+        || ground::busy() || character_swap::busy()
+        || ghost::busy()
 }
 
 /// How many of the title's updates apart god mode is given to the player again while it is on.
@@ -1296,23 +1357,26 @@ fn since_attach() -> u64 {
 fn ours(id: &str) -> bool {
     id.starts_with(MODEL_PREFIX)
         || id.starts_with("ped.")
+        || id.starts_with("swap.")
         || id == "weapons.pickup"
+        || id == "weapons.full_mod"
         || viper::feat(id).is_some()
         || viper_port::feat(id).is_some()
         || viper::dimmed(id).is_some()
         || more::feat(id).is_some()
         || more::no_native(id)
         || risky::ours(id)
+        || kit::feat(id).is_some()
         || TIMES.iter().any(|(row, _, _)| *row == id)
         || matches!(
             id,
             "player.heal"
-                | "hotkey.spawn_vehicle"
                 | "world.inspect"
                 | "weather.natural"
                 | "player.god"
                 | "player.wanted"
-                | "player.clear_wanted"
+                | "player.heat_clear"
+                | "teleport.vehicle_waypoint"
                 | "player.never_wanted"
                 | "time.hour"
                 | "time.forward"
@@ -1358,21 +1422,18 @@ fn available(id: &str) -> Option<Result<(), String>> {
                 .and_then(|()| more::missing(game, m).map_or(Ok(()), Err)),
         );
     }
-    if id == risky::SET_CASH {
-        return Some(
-            game.ready(&[], false)
-                .and_then(|()| risky::set_cash_missing(game)),
-        );
-    }
     if risky::ours(id) {
         return Some(game.ready(&[], false).and_then(|()| risky::missing(game)));
+    }
+    if let Some(row) = kit::feat(id) {
+        return Some(
+            game.ready(&[], false)
+                .and_then(|()| kit::missing(game, row)),
+        );
     }
     Some(match id {
         "player.heal" => game.heal_ready(),
         "world.inspect" => game.ready(&[], false),
-        "hotkey.spawn_vehicle" => game
-            .ready(&[Site::CheatTable, Site::PlayerPed], true)
-            .and_then(|()| game.spawn_function().map(|_| ())),
         "player.god" => game.ready(&[], true).and_then(|()| {
             [PLAYER_PED_ID, SET_ENTITY_INVINCIBLE]
                 .iter()
@@ -1385,11 +1446,11 @@ fn available(id: &str) -> Option<Result<(), String>> {
         id if id.starts_with(MODEL_PREFIX) => game
             .ready(&[Site::CheatTable, Site::PlayerPed], true)
             .and_then(|()| game.spawn_function().map(|_| ())),
-        id if id == "ped.yourself" || id.starts_with("ped.") => game
+        id if id == "ped.yourself" || id.starts_with("ped.") || id.starts_with("swap.") => game
             .ready(&[], true)
-            .and_then(|()| character::missing(game).map_or(Ok(()), Err)),
-        "weapons.pickup" => game.ready(&[], true),
-        "player.wanted" | "player.clear_wanted" | "player.never_wanted" => game.wanted_ready(),
+            .and_then(|()| character_swap::missing(game, id).map_or(Ok(()), Err)),
+        "weapons.pickup" | "weapons.full_mod" => game.ready(&[], true),
+        "player.wanted" | "player.never_wanted" | "player.heat_clear" => game.wanted_ready(),
         "time.hour" | "time.forward" | "time.back" | "time.system" => {
             game.ready(CLOCK_SITES, false)
         }
@@ -1418,8 +1479,8 @@ fn value(id: &str) -> Option<Value> {
     if let Some(m) = more::feat(id) {
         return Some(more::value(m));
     }
-    if let Some(v) = risky::value(id) {
-        return Some(v);
+    if let Some(row) = kit::feat(id) {
+        return Some(kit::value(row));
     }
     let game = GAME.get()?;
     Some(match id {
@@ -1494,22 +1555,27 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             Some(format!("已请求游戏：{id}{state}。"))
         }));
     }
+    if let Some(row) = kit::feat(id) {
+        return Some(kit::ask(row, value).map(|(k, line)| {
+            if let Some(k) = k {
+                ask(Request::Kit(k));
+            }
+            Some(line)
+        }));
+    }
     if risky::ours(id) {
         return Some(risky::apply(id, value).map(|asked_for| match asked_for {
             Some(risky::Ask::Grant(amount)) => {
                 ask(Request::Money(amount));
                 Some(format!(
-                    "金钱（线上 / 高风险）：已请求 ${amount}；每一步都记在 ghst-trainer-zh.log 里。"
+                    "金钱（联机/风险）：已请求 +${amount}；每一步都写在 ghst-trainer-zh.log（money: 行）。"
                 ))
             }
-            Some(risky::Ask::Write(amount)) => {
-                ask(Request::SetCash(amount));
-                Some(format!(
-                    "设定现金（高风险）：请求再加 ${amount}，最多到 ${}；请先备份存档。每一步都记在 ghst-trainer-zh.log 里。",
-                    risky::MAX_CASH
-                ))
+            Some(risky::Ask::Status) => {
+                ask(Request::MoneyStatus);
+                Some("钱包与银行状态：已向游戏读取；见底栏与 ghst-trainer-zh.log。".into())
             }
-            None => Some("Amount chosen.".to_owned()),
+            None => None,
         }));
     }
     Some(match (id, value) {
@@ -1517,13 +1583,6 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
             Request::Heal,
             "正在治疗：先用 native，仍然不够时走游戏的作弊。".into(),
         ),
-        ("hotkey.spawn_vehicle", _) => {
-            let name = viper::config().vehicle.clone();
-            asked(
-                Request::Spawn(model_key(&name)),
-                format!("已请求游戏生成载具 {name}。"),
-            )
-        }
         ("world.inspect", _) => asked(Request::Info, "已写入 ghst-trainer-zh.log。".into()),
         ("weather.natural", _) => asked(
             Request::WeatherFree,
@@ -1551,36 +1610,47 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 format!("已请求游戏生成载具 {name}。"),
             )
         }
-        ("weapons.pickup", Value::Bool(on)) => leonida_menu::config::set_weapon_pickups(on)
-            .map(|()| {
-                Some(format!(
-                    "Weapons will be {}.",
-                    if on {
-                        "作为掉落物放在你脚下"
-                    } else {
-                        "直接放进你的背包"
-                    }
-                ))
-            })
-            .map_err(|why| format!("这个设置只在本次运行有效：{why}"))
-            .or_else(|why| {
-                Ok(Some(format!(
-                    "Weapons will be {} ({why}).",
-                    if on {
-                        "dropped as pickups"
-                    } else {
-                        "given to you"
-                    }
-                )))
-            }),
+        ("weapons.full_mod", _) => {
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64);
+            let (parts, finish) = gunmod::random_build(&[], &[], &mut gunmod::Rng(seed));
+            log(&format!(
+                "gun mod: picked {} parts and finish {finish:?} from the attachment lists known for this build (none are)",
+                parts.len()
+            ));
+            log(
+                "gun mod: Fully mod my gun pressed; no weapon part path is shown working on build 1.0.2.1, so nothing was changed",
+            );
+            Err("满改手中枪械：本版本没有验证可行的武器部件安装路径，所以什么都没改（详见 ghst-trainer-zh.log 的 gun mod: 行）。".into())
+        }
+        ("weapons.pickup", Value::Bool(on)) => {
+            leonida_menu::config::set_weapon_pickups(on);
+            Ok(Some(format!(
+                "武器的给到方式：{}。",
+                if on {
+                    "作为掉落物放在你脚下"
+                } else {
+                    "直接放进你的背包"
+                }
+            )))
+        }
+        ("swap.lead", _) => asked(
+            Request::Character(character_swap::Swap::Lead),
+            "已请求切换到另一位主角（杰森或露西亚）。".into(),
+        ),
+        ("swap.nearest", _) => asked(
+            Request::Character(character_swap::Swap::Nearest),
+            "已请求扮演最近的人。".into(),
+        ),
         ("ped.yourself", _) => asked(
-            Request::Character(None),
+            Request::Character(character_swap::Swap::Back),
             "已请求换回你自己的人物。".into(),
         ),
         (id, _) if ped_hash(id).is_some() => {
             let hash = ped_hash(id).unwrap();
             asked(
-                Request::Character(Some(hash)),
+                Request::Character(character_swap::Swap::Model(hash)),
                 format!(
                     "已请求扮演 {}。",
                     leonida_menu::peds::ped_of(hash)
@@ -1602,9 +1672,13 @@ fn apply(id: &str, value: Value) -> Option<Result<Option<String>, String>> {
                 format!("已请求通缉 {level} 级。{note}"),
             )
         }
-        ("player.clear_wanted", _) => asked(
-            Request::Wanted(0),
-            "已请求清除通缉。".into(),
+        ("teleport.vehicle_waypoint", _) => asked(
+            Request::TeleportVehicle,
+            "已请求把载具移到导航点最近的道路节点（详见日志 tpveh: 行）。".into(),
+        ),
+        ("player.heat_clear", _) => asked(
+            Request::HeatClear,
+            "已请求清除通缉与热度。".into(),
         ),
         ("player.god", Value::Bool(on)) => {
             // Shown at once; kept up on the title's thread while on.
@@ -1781,8 +1855,8 @@ unsafe fn hook_sites(base: usize, info: &ImageInfo) -> Option<(usize, usize)> {
     Some((found.get(Site::HookCall)?, found.get(Site::CheatsUpdate)?))
 }
 
-/// Looks at an image the loader mapped (`darner-image-*.dll`, `victory-image-*.dll` or `larp-image-*.dll`) for the
-/// game's cheat input function and, if it is there, redirects the game's call of it through [`frame_hook`] (which calls that function
+/// Looks at an image the loader mapped (`darner-image-*.dll` or `victory-image-*.dll`) for the game's cheat input
+/// function and, if it is there, redirects the game's call of it through [`frame_hook`] (which calls that function
 /// first, whatever else happens). Everything else (the full pattern scan, the natives, VIper's engine sites) is done
 /// on a thread of ours ([`scan`]).
 ///
@@ -1793,7 +1867,7 @@ unsafe fn hook_sites(base: usize, info: &ImageInfo) -> Option<(usize, usize)> {
 /// which image is the game is told by the cheat input function in it, not by that flag.
 ///
 /// # Safety
-/// `base` is a mapped image of the loader's (Darner, VIctory or Larp) that stays mapped.
+/// `base` is a mapped image of the loader's (Darner or VIctory) that stays mapped.
 #[cfg(windows)]
 pub unsafe fn offer_image(base: usize, name: &str, under_loader_lock: bool) {
     let _one = if under_loader_lock {
@@ -1901,9 +1975,8 @@ unsafe fn scan(base: usize, info: &ImageInfo) {
 }
 
 /// The thread that makes sure the game actions get going: at once and then every [`crate::init::LOOK_EVERY_MS`] it
-/// looks through the process's modules for Darner's, VIctory's or Larp's images (the game may have been mapped before
-/// the trainer, or the notification missed it), runs a failed scan again, logs while it waits, and stops once ready
-/// or off.
+/// looks through the process's modules for Darner's or VIctory's images (the game may have been mapped before the
+/// trainer, or the notification missed it), runs a failed scan again, logs while it waits, and stops once ready or off.
 #[cfg(windows)]
 pub fn watchdog() {
     let spawned = std::thread::Builder::new()
@@ -1921,7 +1994,7 @@ pub fn watchdog() {
                         init().saw_modules(modules.len());
                         for (base, name) in modules {
                             if crate::hook::is_title_image(&name) {
-                                // SAFETY: a module the loader has mapped; Darner, VIctory and Larp never unload their images.
+                                // SAFETY: a module the loader has mapped; Darner and VIctory never unload their images.
                                 unsafe { offer_image(base, &name, false) };
                             }
                         }
@@ -1990,9 +2063,9 @@ fn watch_the_world() {
                 "init: still waiting after {} s: {frames} updates through the hook, {} ({lines} of at most {STILL_WAITING_LINES} such lines)",
                 since_attach() / 1000,
                 if frames == 0 {
-                    "the game has not run its update through the hook yet (still loading?)"
+                    "游戏还没通过钩子运行它的更新（可能还在加载）"
                 } else {
-                    "but no player yet (loading screen, menu or cutscene?)"
+                    "但还没有玩家（加载画面、菜单或过场？）"
                 }
             ));
             if lines == STILL_WAITING_LINES {
@@ -2078,7 +2151,7 @@ unsafe fn look(base: usize, info: &ImageInfo) -> Result<(), String> {
         let found = if game.natives.find(hash).is_some() {
             "found"
         } else {
-            "NOT found (its items stay dimmed)"
+            "NOT found (its items may not work: orange star, nothing called)"
         };
         log(&format!("game actions: native {name} {found}"));
     }
@@ -2241,7 +2314,7 @@ mod tests {
         assert_eq!(joaat("SNOW"), 0xefb6eff6);
         // VIper's weather hashes are the joaat of the names, and all differ.
         assert_eq!(
-            WEATHERS.iter().find(|(n, _)| *n == "下雨").unwrap().1,
+            WEATHERS.iter().find(|(n, _)| *n == "Rain").unwrap().1,
             joaat("RAIN")
         );
         assert_eq!(
@@ -2255,10 +2328,31 @@ mod tests {
     }
 
     #[test]
+    fn the_tracker_hashes_are_the_scripts_literals() {
+        assert_eq!(joaat("tracker"), nat::TRACKER_CATEGORY);
+        assert_eq!(joaat("integrated_tracker"), nat::TRACKER_PART);
+        assert!(more::looks_like_part(nat::TRACKER_PART));
+        assert!(!more::looks_like_part(0));
+        assert!(!more::looks_like_part(1));
+        assert!(!more::looks_like_part(nat::TRACKER_CATEGORY));
+        assert!(more::spawn_clean());
+        let s = more::VehicleState {
+            stolen: Some(false),
+            sprayable: None,
+            lock: Some(1),
+            tracker: Some(nat::TRACKER_PART),
+        };
+        assert_eq!(
+            s.to_string(),
+            "(stolen false, sprayable ?, lock 1, tracker part 0x3a402c7e)"
+        );
+    }
+
+    #[test]
     fn a_weather_choice_is_found_by_its_name_in_the_titles_table() {
         let table = [joaat("CLEAR"), 0x1234_5678, joaat("RAIN"), joaat("THUNDER")];
         assert_eq!(index_of(&table, joaat("RAIN")), Some(2));
-        assert_eq!(index_of(&table, joaat("Thunder")), Some(3));
+        assert_eq!(index_of(&table, joaat("雷声")), Some(3));
         assert_eq!(index_of(&table, joaat("SMOG")), None);
         assert_eq!(index_of(&[], joaat("RAIN")), None);
     }
@@ -2271,21 +2365,23 @@ mod tests {
             .iter()
             .flat_map(|p| p.items.iter().map(|i| i.id))
             .collect();
-        // Every row but the menu's own and the teleports (the menu's player hook) is the game actions'.
+        // Every row but the menu's own and the teleports (the menu's player hook) is the game actions'; Undo teleport
+        // (v0.5.4) and teleport to waypoint with the vehicle are the game actions' too.
         for id in &ids {
             let menus = id.starts_with("go.")
-                || id.starts_with("teleport.")
+                || (id.starts_with("teleport.")
+                    && !matches!(*id, "teleport.vehicle_waypoint" | "teleport.undo"))
                 || id.starts_with("menu.")
                 || id.starts_with("settings.")
                 || id.starts_with("hdr.")
-                || *id == "world.mission_patches";
+                || *id == "world.mission_patches"
+                || *id == "vehicles.spawn_mode";
             assert_eq!(ours(id), !menus, "{id}");
         }
         for id in [
             "player.heal",
             "player.god",
             "player.wanted",
-            "player.clear_wanted",
             "player.never_wanted",
             "time.hour",
             "time.forward",
@@ -2301,7 +2397,9 @@ mod tests {
         assert!(
             ids.iter()
                 .filter(|id| ours(id))
-                .all(|id| !id.starts_with("go.") && !id.starts_with("teleport."))
+                .all(|id| !id.starts_with("go.")
+                    && (!id.starts_with("teleport.")
+                        || matches!(*id, "teleport.vehicle_waypoint" | "teleport.undo")))
         );
         assert!(
             ids.iter()

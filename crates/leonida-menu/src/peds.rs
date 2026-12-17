@@ -9,6 +9,7 @@
 pub const JASON: u64 = 0xFBF1_DAE4_1545_B75D; // player_story000_01
 pub const LUCIA: u64 = 0x6B13_B6B4_3F95_9856; // player_story000_00
 pub const MANDY: u64 = 0x9546_0BFD_B390_7738; // cs_mandy
+pub const VICKI: u64 = 0x6307_3D1E_E4A0_783A; // cs_vicki
 
 /// A ped the Character page can switch to: the name shown, the model name (for search), the model hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -877,14 +878,19 @@ pub static PEDS: [PedModel; 860] = [
     PedModel { name: "Ie Vrge M 00", model: "ie_vrge_m_00", hash: 0x258CCA41B434492C },
     PedModel { name: "Ie Vrpo M 00", model: "ie_vrpo_m_00", hash: 0x0369378670637E5E },
     PedModel { name: "Ie Yards F 00", model: "ie_yards_f_00", hash: 0xB50191644B7B9C66 },
-    PedModel { name: "Lucia", model: "player_story000_00", hash: 0x6B13B6B43F959856 },
-    PedModel { name: "Jason", model: "player_story000_01", hash: 0xFBF1DAE41545B75D },
+    PedModel { name: "露西亚", model: "player_story000_00", hash: 0x6B13B6B43F959856 },
+    PedModel { name: "杰森", model: "player_story000_01", hash: 0xFBF1DAE41545B75D },
     PedModel { name: "Sfh Taxi F 00", model: "sfh_taxi_f_00", hash: 0xF8F1E574579FD5C0 },
     PedModel { name: "Sfh Taxi M 00", model: "sfh_taxi_m_00", hash: 0x672DBB576A4C4FB0 },
 ];
 
 /// The pinned rows: Jason, Lucia, Mandy (VIper's three), then every model.
-pub const PINNED: [(&str, u64); 3] = [("Jason", JASON), ("Lucia", LUCIA), ("Mandy", MANDY)];
+pub const PINNED: [(&str, u64); 4] = [
+    ("杰森", JASON),
+    ("露西亚", LUCIA),
+    ("Mandy", MANDY),
+    ("Vicki", VICKI),
+];
 
 /// A model hash's catalog row, if it is one of [`PEDS`].
 pub fn ped_of(hash: u64) -> Option<PedModel> {
