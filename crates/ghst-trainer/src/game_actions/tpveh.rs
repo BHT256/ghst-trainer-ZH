@@ -170,11 +170,11 @@ mod tests {
     fn only_a_driven_land_vehicle_is_teleported() {
         assert_eq!(refusal(Some(Class::Land), false, true), None);
         assert!(refusal(Some(Class::Land), false, false).unwrap().contains("没有在开车"));
-        assert!(refusal(Some(Class::Boat), false, true).unwrap().contains("boat"));
+        assert!(refusal(Some(Class::Boat), false, true).unwrap().contains("船"));
         assert!(
             refusal(Some(Class::Aircraft { floats: true }), false, true)
                 .unwrap()
-                .contains("aircraft")
+                .contains("飞行器")
         );
         assert!(refusal(Some(Class::Land), true, true).unwrap().contains("train"));
     }

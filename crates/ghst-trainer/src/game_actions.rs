@@ -2314,7 +2314,7 @@ mod tests {
         assert_eq!(joaat("SNOW"), 0xefb6eff6);
         // VIper's weather hashes are the joaat of the names, and all differ.
         assert_eq!(
-            WEATHERS.iter().find(|(n, _)| *n == "Rain").unwrap().1,
+            WEATHERS.iter().find(|(n, _)| *n == "下雨").unwrap().1,
             joaat("RAIN")
         );
         assert_eq!(
@@ -2352,7 +2352,7 @@ mod tests {
     fn a_weather_choice_is_found_by_its_name_in_the_titles_table() {
         let table = [joaat("CLEAR"), 0x1234_5678, joaat("RAIN"), joaat("THUNDER")];
         assert_eq!(index_of(&table, joaat("RAIN")), Some(2));
-        assert_eq!(index_of(&table, joaat("雷声")), Some(3));
+        assert_eq!(index_of(&table, joaat("Thunder")), Some(3));
         assert_eq!(index_of(&table, joaat("SMOG")), None);
         assert_eq!(index_of(&[], joaat("RAIN")), None);
     }

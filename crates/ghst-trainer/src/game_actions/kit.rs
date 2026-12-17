@@ -840,7 +840,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(part, TINTS[1].1);
-        assert!(line.contains("part"));
+        assert!(line.contains("部件"));
         assert_eq!(value(Row::Choice("custom.tint")), Value::Index(1));
     }
 }

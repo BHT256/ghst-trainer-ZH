@@ -815,7 +815,7 @@ mod waypoint_tests {
         assert!(waypoint_plan(seen(Some(Ride::Land), Some(1.0), Some(false))).unwrap_err().contains("你不是驾驶员"));
         assert!(waypoint_plan(seen(Some(Ride::Aircraft), Some(1.0), Some(true))).is_err());
         assert!(waypoint_plan(seen(Some(Ride::Train), Some(1.0), Some(true))).is_err());
-        assert!(waypoint_plan(seen(None, Some(1.0), Some(true))).unwrap_err().contains("model"));
+        assert!(waypoint_plan(seen(None, Some(1.0), Some(true))).unwrap_err().contains("型号"));
     }
 
     #[test]
