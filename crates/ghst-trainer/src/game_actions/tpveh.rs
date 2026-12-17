@@ -176,7 +176,7 @@ mod tests {
                 .unwrap()
                 .contains("飞行器")
         );
-        assert!(refusal(Some(Class::Land), true, true).unwrap().contains("train"));
+        assert!(refusal(Some(Class::Land), true, true).unwrap().contains("火车"));
     }
 
     #[test]
