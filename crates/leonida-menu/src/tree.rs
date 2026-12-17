@@ -1493,9 +1493,9 @@ mod tests {
         assert_eq!(items[0].id, "swap.lead");
         assert_eq!(items[1].id, "swap.nearest");
         assert_eq!(items[2].id, "ped.yourself");
-        assert_eq!(items[3].label, "杰森");
+        assert_eq!(items[3].label, "Jason");
         assert_eq!(ped_hash(items[3].id), Some(peds::JASON));
-        assert_eq!(items[4].label, "露西亚");
+        assert_eq!(items[4].label, "Lucia");
         assert_eq!(items[5].label, "Mandy");
         assert_eq!(items[6].label, "Vicki");
         assert_eq!(ped_hash(items[6].id), Some(peds::VICKI));

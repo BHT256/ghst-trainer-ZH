@@ -1558,8 +1558,8 @@ mod tests {
         let page = Page {
             title: "P",
             items: vec![
-                Item::new("ped.aaaa", "杰森", "j", Kind::Action),
-                Item::new("ped.bbbb", "露西亚", "l", Kind::Action),
+                Item::new("ped.aaaa", "Jason", "j", Kind::Action),
+                Item::new("ped.bbbb", "Lucia", "l", Kind::Action),
                 Item::new("ped.cccc", "Mandy", "m", Kind::Action),
             ],
             searchable: true,
@@ -1583,7 +1583,7 @@ mod tests {
                 .iter()
                 .map(|r| r.label.as_str())
                 .collect::<Vec<_>>(),
-            ["杰森"]
+            ["Jason"]
         );
         assert_eq!(
             m.view(&b).search.as_ref().map(|s| s.query.as_str()),
